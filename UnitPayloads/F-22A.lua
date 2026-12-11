@@ -634,14 +634,6 @@ local unitPayloads = {
 					["num"] = 2,
 				},
 				[3] = {
-					["CLSID"] = "{IRST_SENSOR_Pod}",
-					["num"] = 8,
-				},
-				[4] = {
-					["CLSID"] = "{IRST_SENSOR_Pod}",
-					["num"] = 4,
-				},
-				[5] = {
 					["CLSID"] = "{F22_IRST}",
 					["num"] = 6,
 				},				
