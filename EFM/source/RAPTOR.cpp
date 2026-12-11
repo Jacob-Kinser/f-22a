@@ -22,7 +22,6 @@
 #include <string>
 #include <algorithm>
 #include <iostream>
-#include <stack>
 #include <queue>
 #include <vector>
 
@@ -38,19 +37,11 @@
 
 static CockpitManager cockpit_manager;
 
-struct MassChange
-{
-    double delta_kg;
-    Vec3 pos;
-    Vec3 moi;
-};
-
 struct DamageEvent {
     int element_number;
     double integrity_factor;
 };
 
-std::stack<MassChange> g_mass_changes;
 std::queue<DamageEvent> g_damage_events;
 
 void add_local_force(const Vec3& Force, const Vec3& Force_pos) {
@@ -83,6 +74,20 @@ void ed_fm_add_local_moment(double& x, double& y, double& z) {
     x = RAPTOR::common_moment.x;
     y = RAPTOR::common_moment.y;
     z = RAPTOR::common_moment.z;
+}
+
+void update_fuel_totals() {
+    RAPTOR::external_fuel = 0.0;
+    for (const auto& [station, tank] : RAPTOR::external_tanks) RAPTOR::external_fuel += tank.fuel;
+    RAPTOR::total_fuel = RAPTOR::internal_fuel + RAPTOR::external_fuel;
+}
+
+// Only for when the jet is created or removed: DCS can set the fuel before it calls a start function.
+void reset_fuel_state() {
+    RAPTOR::external_tanks.clear();
+    RAPTOR::fuel_mass_reported = 0.0;
+    RAPTOR::mass_state_known = false;
+    update_fuel_totals();
 }
 
 void simulate_fuel_consumption(double dt)
@@ -120,32 +125,27 @@ void simulate_fuel_consumption(double dt)
         right_fuel_rate_kg_s = RAPTOR::right_fuel_rate;
     }
 
+    RAPTOR::left_fuel_rate_kg_s = left_fuel_rate_kg_s;
+    RAPTOR::right_fuel_rate_kg_s = right_fuel_rate_kg_s;
+
+    // With unlimited fuel the flow is still worked out, so the gauges read; it just isn't burned.
+    if (RAPTOR::infinite_fuel) return;
+
     RAPTOR::fuel_consumption_since_last_time = (RAPTOR::left_fuel_rate + RAPTOR::right_fuel_rate) * dt;
 
     if (RAPTOR::fuel_consumption_since_last_time > 0) {
         double fuel_to_consume = RAPTOR::fuel_consumption_since_last_time;
 
-        if (RAPTOR::external_fuel > 0) {
+        if (RAPTOR::external_fuel > 0) { // the external tanks empty first, together
             double external_consumed = std::min(fuel_to_consume, RAPTOR::external_fuel);
-            RAPTOR::external_fuel = std::max(0.0, RAPTOR::external_fuel - external_consumed);
+            double fraction_left = 1.0 - external_consumed / RAPTOR::external_fuel;
+            for (auto& [station, tank] : RAPTOR::external_tanks) tank.fuel *= fraction_left;
             fuel_to_consume -= external_consumed;
         }
 
-        if (fuel_to_consume > 0) {
-            RAPTOR::internal_fuel = std::max(0.0, RAPTOR::internal_fuel - fuel_to_consume);
-            double fuel_fraction = std::min(1.0, std::max(0.0, RAPTOR::internal_fuel / RAPTOR::max_internal_fuel));
-            g_mass_changes.push({
-                fuel_to_consume,
-                {-0.32 * (1.0 - fuel_fraction), 0.0, 0.0},
-                {0.0, 0.0, 0.0}
-                });
-        }
-
-        RAPTOR::total_fuel = RAPTOR::internal_fuel + RAPTOR::external_fuel;
+        RAPTOR::internal_fuel = std::max(0.0, RAPTOR::internal_fuel - fuel_to_consume);
+        update_fuel_totals();
     }
-
-    RAPTOR::left_fuel_rate_kg_s = left_fuel_rate_kg_s;
-    RAPTOR::right_fuel_rate_kg_s = right_fuel_rate_kg_s;
 }
 
 void reset_fm_state() {
@@ -197,6 +197,12 @@ void reset_fm_state() {
     RAPTOR::last_pitch_input = 0.0;
     RAPTOR::smoothed_pitch_discrete = 0.0;
     RAPTOR::smoothed_roll_discrete = 0.0;
+    RAPTOR::smoothed_yaw_discrete = 0.0;
+    RAPTOR::takeoff_trim_cmd = 0.0;
+    RAPTOR::wheel_brake = RAPTOR::wheel_brake_left = RAPTOR::wheel_brake_right = 0.0;
+    RAPTOR::landing_brake_assist = 0.0;
+    RAPTOR::airbrake_pos = RAPTOR::flaps_pos = RAPTOR::slats_pos = 0.0;
+    RAPTOR::g_assist_pos = 0.0;
 
     RAPTOR::autotrim_elevator_cmd = 0.0;
     RAPTOR::is_destroyed = false;
@@ -225,8 +231,7 @@ void ed_fm_simulate(double dt) {
     }
 
     if (RAPTOR::is_destroyed) {
-        static bool destruction_events_pushed = false;
-        if (!destruction_events_pushed) {
+        if (!RAPTOR::destruction_events_pushed) {
             g_damage_events.push({ static_cast<int>(DamageElement::WingOutLeft), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::WingOutLeft)] });
             g_damage_events.push({ static_cast<int>(DamageElement::WingOutRight), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::WingOutRight)] });
             g_damage_events.push({ static_cast<int>(DamageElement::Tail), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::Tail)] });
@@ -234,7 +239,7 @@ void ed_fm_simulate(double dt) {
             g_damage_events.push({ static_cast<int>(DamageElement::Engine2), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::Engine2)] });
             g_damage_events.push({ static_cast<int>(DamageElement::WingInLeft), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::WingInLeft)] });
             g_damage_events.push({ static_cast<int>(DamageElement::WingInRight), RAPTOR::element_integrity[static_cast<size_t>(DamageElement::WingInRight)] });
-            destruction_events_pushed = true;
+            RAPTOR::destruction_events_pushed = true;
         }
         RAPTOR::common_force = Vec3(0.0, 0.0, 0.0);
         RAPTOR::common_moment = Vec3(0.0, 0.0, 0.0);
@@ -261,7 +266,6 @@ void ed_fm_simulate(double dt) {
 
     cockpit_manager.update(dt);
 
-    RAPTOR::gear_pos = limit(actuator(RAPTOR::gear_pos, RAPTOR::gear_switch, -0.0015, 0.0015), 0, 1);
     RAPTOR::airbrake_pos = limit(actuator(RAPTOR::airbrake_pos, RAPTOR::airbrake_switch, -0.004, 0.004), 0, 1);
     double slat_target = (RAPTOR::mach < 0.8) ? (RAPTOR::alpha - 10.0) / 10.0 : 0.0;
     RAPTOR::slats_pos = limit(actuator(RAPTOR::slats_pos, slat_target, -0.003, 0.003), 0, 1);
@@ -294,6 +298,14 @@ void ed_fm_simulate(double dt) {
 
     double ias_ms = RAPTOR::V_scalar * sqrt(RAPTOR::atmosphere_density / 1.225);
     double ias_knots = ias_ms * 1.94384;
+
+    // The handle always moves when asked. The gear follows as soon as it's safe: it won't fold up with the wheels on the
+    // ground, or start coming down above 275 knots.
+    RAPTOR::gear_handle_pos = limit(actuator(RAPTOR::gear_handle_pos, RAPTOR::gear_switch ? 0.0 : 1.0, -0.02, 0.02), 0, 1);
+    const bool gear_held = RAPTOR::gear_switch
+        ? RAPTOR::gear_pos == 0.0 && ias_knots > 275.0
+        : RAPTOR::gear_pos == 1.0 && RAPTOR::altitude_AGL < 5.0;
+    if (!gear_held) RAPTOR::gear_pos = limit(actuator(RAPTOR::gear_pos, RAPTOR::gear_switch, -0.0015, 0.0015), 0, 1);
 
     if (RAPTOR::on_ground) {
         if (RAPTOR::ground_speed_knots < 45.0) {
@@ -383,7 +395,7 @@ void ed_fm_simulate(double dt) {
     add_local_force(left_wing_forces, RAPTOR::left_wing_pos);
     add_local_force(right_wing_forces, RAPTOR::right_wing_pos);
 
-    Vec3 tail_force(-Cy_tail * sin(RAPTOR::aoa) * (RAPTOR::S / 2) * q * RAPTOR::tail_integrity,
+    Vec3 tail_force(-Cy_tail * sin(RAPTOR::aos) * (RAPTOR::S / 2) * q * RAPTOR::tail_integrity,
         0, -Cy_tail * cos(RAPTOR::aoa) * q * (RAPTOR::S / 2) * RAPTOR::tail_integrity);
     add_local_force(tail_force, RAPTOR::tail_pos);
 
@@ -538,7 +550,7 @@ void ed_fm_simulate(double dt) {
         elevator_cmd = limit(RAPTOR::last_elevator_cmd + limit(elevator_cmd - RAPTOR::last_elevator_cmd, -max_rate * dt, max_rate * dt), -1.0, 1.0);
         RAPTOR::last_elevator_cmd = elevator_cmd;
 
-        double roll_cmd = roll_cmd_source * fabs(roll_cmd_source);
+        double roll_cmd = roll_cmd_source * fabs(roll_cmd_source) + RAPTOR::roll_trim;
         double roll_damping = -RAPTOR::roll_rate * Kd_roll;
         roll_cmd += roll_damping;
         RAPTOR::aileron_command = limit(RAPTOR::last_aileron_cmd + limit(roll_cmd - RAPTOR::last_aileron_cmd, -FM_DATA::max_aileron_rate * dt, FM_DATA::max_aileron_rate * dt), -1.0, 1.0);
@@ -630,6 +642,7 @@ void ed_fm_simulate(double dt) {
             RAPTOR::last_yaw_input = 0.5 * fabs(yaw_cmd_source);
         }
 
+        yaw_cmd += RAPTOR::yaw_trim;
         RAPTOR::rudder_command = limit(RAPTOR::last_rudder_cmd + limit(yaw_cmd - RAPTOR::last_rudder_cmd, -max_rate * dt, max_rate * dt), -1.0, 1.0);
         RAPTOR::last_rudder_cmd = RAPTOR::rudder_command;
 
@@ -939,7 +952,7 @@ void ed_fm_simulate(double dt) {
     RAPTOR::left_engine_power_readout *= RAPTOR::left_engine_integrity;
     RAPTOR::right_engine_power_readout *= RAPTOR::right_engine_integrity;
 
-    if (!RAPTOR::infinite_fuel) simulate_fuel_consumption(dt);
+    simulate_fuel_consumption(dt);
 
     double roll_yaw_moment = -(RAPTOR::roll_rate / 2) * (q + 1e5 * 0.5);
     add_local_moment(Vec3(0, roll_yaw_moment, 0));
@@ -956,10 +969,10 @@ void ed_fm_simulate(double dt) {
     double yaw_rate_limiter = -(RAPTOR::yaw_rate + RAPTOR::aos) * (q + 1e5 * 0.5);
     add_local_moment(Vec3(0, yaw_rate_limiter, 0));
 
-    RAPTOR::on_ground = (RAPTOR::gear_pos > 0.5 && RAPTOR::altitude_AGL < 50.0 && RAPTOR::mach < 0.3);
+    RAPTOR::on_ground = (RAPTOR::gear_pos > 0.5 && RAPTOR::altitude_AGL < 5.0 && RAPTOR::mach < 0.3);
 
-    double ground_vel_x = RAPTOR::velocity_world.x - RAPTOR::wind.x;
-    double ground_vel_z = RAPTOR::velocity_world.z - RAPTOR::wind.z;
+    double ground_vel_x = RAPTOR::velocity_world.x;
+    double ground_vel_z = RAPTOR::velocity_world.z;
     RAPTOR::ground_speed_knots = sqrt(ground_vel_x * ground_vel_x + ground_vel_z * ground_vel_z) * 1.94384;
 
     RAPTOR::shake_amplitude = 0;
@@ -984,7 +997,7 @@ void ed_fm_set_atmosphere(double h, double t, double a, double ro, double p, dou
 }
 
 void ed_fm_set_surface(double h, double h_obj, unsigned surface_type, double normal_x, double normal_y, double normal_z) {
-    RAPTOR::altitude_AGL = RAPTOR::altitude_ASL - (h + h_obj * 0.5);
+    RAPTOR::altitude_AGL = RAPTOR::altitude_ASL - std::max(h, h_obj); // both are heights above sea level
 }
 
 void ed_fm_set_current_mass_state(double mass, double center_of_mass_x, double center_of_mass_y, double center_of_mass_z, double moment_of_inertia_x, double moment_of_inertia_y, double moment_of_inertia_z)
@@ -992,7 +1005,7 @@ void ed_fm_set_current_mass_state(double mass, double center_of_mass_x, double c
     RAPTOR::center_of_mass.x = center_of_mass_x;
     RAPTOR::center_of_mass.y = center_of_mass_y;
     RAPTOR::center_of_mass.z = center_of_mass_z;
-
+    RAPTOR::mass_state_known = true;
 }
 
 void ed_fm_set_current_state(double ax, double ay, double az, double vx, double vy, double vz, double px, double py, double pz,
@@ -1008,7 +1021,7 @@ void ed_fm_set_current_state_body_axis(double ax, double ay, double az, double v
     RAPTOR::alpha = RAPTOR::aoa * RAPTOR::rad_to_deg;
     RAPTOR::aos = common_angle_of_slide;
     RAPTOR::beta = RAPTOR::aos * RAPTOR::rad_to_deg;
-    RAPTOR::g = (ay / 9.81) + 1;
+    RAPTOR::g = ay / 9.81 + cos(pitch) * cos(roll); // ay leaves gravity out, and it only adds a full 1 g when level
     RAPTOR::pitch = pitch;
     RAPTOR::roll = roll;
     RAPTOR::heading = yaw;
@@ -1018,8 +1031,6 @@ void ed_fm_set_current_state_body_axis(double ax, double ay, double az, double v
 }
 
 void ed_fm_set_command(int command, float value) {
-    double ias_ms = RAPTOR::V_scalar * sqrt(RAPTOR::atmosphere_density / 1.225);
-    double ias_knots_local = ias_ms * 1.94384;
     switch (command) {
     case JoystickPitch:
         RAPTOR::pitch_input = limit(value, -1, 1);
@@ -1061,15 +1072,15 @@ void ed_fm_set_command(int command, float value) {
     case RollLeftStop: RAPTOR::roll_discrete = 0; RAPTOR::roll_analog = false; break;
     case RollRight: RAPTOR::roll_discrete = 1; RAPTOR::roll_analog = false; break;
     case RollRightStop: RAPTOR::roll_discrete = 0; RAPTOR::roll_analog = false; break;
-    case trimLeft: RAPTOR::roll_trim -= 0.001; break;
-    case trimRight: RAPTOR::roll_trim += 0.001; break;
+    case trimLeft: RAPTOR::roll_trim = limit(RAPTOR::roll_trim - 0.001, -1.0, 1.0); break;
+    case trimRight: RAPTOR::roll_trim = limit(RAPTOR::roll_trim + 0.001, -1.0, 1.0); break;
     case PedalYaw: RAPTOR::yaw_input = limit(-value, -1, 1); RAPTOR::yaw_discrete = 0; RAPTOR::yaw_analog = true; break;
     case rudderleft: RAPTOR::yaw_discrete = 1; RAPTOR::yaw_analog = false; break;
     case rudderleftstop: RAPTOR::yaw_discrete = 0; RAPTOR::yaw_analog = false; break;
     case rudderright: RAPTOR::yaw_discrete = -1; RAPTOR::yaw_analog = false; break;
     case rudderrightstop: RAPTOR::yaw_discrete = 0; RAPTOR::yaw_analog = false; break;
-    case ruddertrimLeft: RAPTOR::yaw_trim += 0.001; break;
-    case ruddertrimRight: RAPTOR::yaw_trim -= 0.001; break;
+    case ruddertrimLeft: RAPTOR::yaw_trim = limit(RAPTOR::yaw_trim + 0.001, -1.0, 1.0); break;
+    case ruddertrimRight: RAPTOR::yaw_trim = limit(RAPTOR::yaw_trim - 0.001, -1.0, 1.0); break;
     case EnginesOn:
         if (RAPTOR::internal_fuel > 25) {
             if (RAPTOR::left_engine_state == RAPTOR::OFF || RAPTOR::left_engine_state == RAPTOR::SHUTDOWN) {
@@ -1190,79 +1201,66 @@ void ed_fm_set_command(int command, float value) {
     case flapsToggle: RAPTOR::flaps_switch = !RAPTOR::flaps_switch; break;
     case flapsDown: RAPTOR::flaps_switch = false; break;
     case flapsUp: RAPTOR::flaps_switch = true; break;
-    case gearToggle:
-        if (ias_knots_local >= 100.0) {
-            if (RAPTOR::gear_switch) {
-                RAPTOR::gear_switch = false;
-            }
-            else if (ias_knots_local <= 275.0) {
-
-                RAPTOR::gear_switch = true;
-            }
-        }
-        break;
-    case gearDown:
-        if (ias_knots_local <= 275.0) {
-            RAPTOR::gear_switch = true;
-        }
-        break;
-    case gearUp:
-        if (ias_knots_local >= 100.0) {
-            RAPTOR::gear_switch = false;
-        }
-        break;
+    case gearToggle: RAPTOR::gear_switch = !RAPTOR::gear_switch; break;
+    case gearDown: RAPTOR::gear_switch = true; break;
+    case gearUp: RAPTOR::gear_switch = false; break;
     case WheelBrakeOn:  RAPTOR::wheel_brake = 1; break;
     case WheelBrakeOff: RAPTOR::wheel_brake = 0; break;
-
+    case WheelBrakeLeftOn:   RAPTOR::wheel_brake_left = 1; break;
+    case WheelBrakeLeftOff:  RAPTOR::wheel_brake_left = 0; break;
+    case WheelBrakeRightOn:  RAPTOR::wheel_brake_right = 1; break;
+    case WheelBrakeRightOff: RAPTOR::wheel_brake_right = 0; break;
+    case JettisonFuelTanks: // DCS drops the tanks; their fuel has to go with them
+        if (!RAPTOR::on_ground) {
+            RAPTOR::external_tanks.clear();
+            update_fuel_totals();
+        }
+        break;
     }
 }
 
 bool ed_fm_change_mass(double& delta_mass, double& delta_mass_pos_x, double& delta_mass_pos_y, double& delta_mass_pos_z,
     double& delta_mass_moment_of_inertia_x, double& delta_mass_moment_of_inertia_y, double& delta_mass_moment_of_inertia_z)
 {
-    if (!g_mass_changes.empty()) {
-        MassChange const& change = g_mass_changes.top();
-        delta_mass = change.delta_kg;
-        delta_mass_pos_x = change.pos.x;
-        delta_mass_pos_y = change.pos.y;
-        delta_mass_pos_z = change.pos.z;
-        delta_mass_moment_of_inertia_x = change.moi.x;
-        delta_mass_moment_of_inertia_y = change.moi.y;
-        delta_mass_moment_of_inertia_z = change.moi.z;
-        g_mass_changes.pop();
-        return true;
-    }
-    return false;
+    // DCS knows what the empty jet and its weapons weigh, but not the fuel: it adds whatever is reported here. So report
+    // all of the fuel to begin with, then every change. It goes at the center of mass, so it adds weight without
+    // upsetting the jet's balance.
+    if (!RAPTOR::mass_state_known) return false; // no center of mass to put it at yet
+
+    const double fuel = RAPTOR::internal_fuel + RAPTOR::external_fuel;
+    const double change = fuel - RAPTOR::fuel_mass_reported;
+    if (fabs(change) < 1e-6) return false; // DCS keeps calling until there's nothing left to report
+
+    delta_mass = change; // positive is heavier
+    delta_mass_pos_x = RAPTOR::center_of_mass.x;
+    delta_mass_pos_y = RAPTOR::center_of_mass.y;
+    delta_mass_pos_z = RAPTOR::center_of_mass.z;
+    delta_mass_moment_of_inertia_x = delta_mass_moment_of_inertia_y = delta_mass_moment_of_inertia_z = 0.0;
+    RAPTOR::fuel_mass_reported = fuel;
+    return true;
 }
 
 void ed_fm_set_internal_fuel(double fuel) {
     RAPTOR::internal_fuel = fuel;
+    update_fuel_totals();
 }
 
 double ed_fm_get_internal_fuel() {
     return RAPTOR::internal_fuel;
 }
 
+// DCS sends each tank's starting fuel at spawn and on rearming, and sends it again in flight when something drops off the
+// jet. So in the air, keep our own figure for a tank we already know about.
 void ed_fm_set_external_fuel(int station, double fuel, double x, double y, double z) {
-    if (fuel > 0 && RAPTOR::external_fuel_stations.find(station) == RAPTOR::external_fuel_stations.end()) {
-        RAPTOR::external_fuel_stations[station] = 1850.0;
-        RAPTOR::external_tanks_equipped = true;
+    if (fuel <= 0) {
+        RAPTOR::external_tanks.erase(station);
     }
-    else if (fuel <= 0) {
-        RAPTOR::external_fuel_stations.erase(station);
-        RAPTOR::external_tanks_equipped = !RAPTOR::external_fuel_stations.empty();
+    else if (RAPTOR::on_ground || !RAPTOR::external_tanks.contains(station)) {
+        RAPTOR::ExternalTank& tank = RAPTOR::external_tanks[station];
+        tank.fuel = fuel;
+        tank.capacity = std::max(tank.capacity, fuel);
     }
-    else {
-        RAPTOR::external_fuel_stations[station] = fuel;
-        RAPTOR::external_tanks_equipped = true;
-    }
-
-    RAPTOR::external_fuel = 0.0;
-    for (const auto& [s, fuel_qty] : RAPTOR::external_fuel_stations) {
-        RAPTOR::external_fuel += fuel_qty;
-    }
-
-    RAPTOR::total_fuel = RAPTOR::internal_fuel + RAPTOR::external_fuel;
+    update_fuel_totals();
 }
 
 double ed_fm_get_external_fuel() {
@@ -1473,6 +1471,7 @@ void ed_fm_set_draw_args_v2(float* data, size_t size) {
 }
 
 void ed_fm_configure(const char* cfg_path) {
+    reset_fuel_state();
     if (!RAPTOR::sim_initialised) {
         cockpit_manager.initialize();
         RAPTOR::left_wing_pos = Vec3(RAPTOR::center_of_mass.x - 0.8, RAPTOR::center_of_mass.y + 0.5, -RAPTOR::wingspan / 2);
@@ -1521,9 +1520,12 @@ double ed_fm_get_param(unsigned index) {
         return limit(yaw_source, -1.0, 1.0) * max_steering_rad;
     }
     case ED_FM_SUSPENSION_0_RELATIVE_BRAKE_MOMENT: return RAPTOR::wheel_brake;
-    case ED_FM_SUSPENSION_1_RELATIVE_BRAKE_MOMENT: return RAPTOR::wheel_brake;
-    case ED_FM_SUSPENSION_2_RELATIVE_BRAKE_MOMENT: return RAPTOR::wheel_brake;
+    case ED_FM_SUSPENSION_1_RELATIVE_BRAKE_MOMENT: return std::max(RAPTOR::wheel_brake, RAPTOR::wheel_brake_left);
+    case ED_FM_SUSPENSION_2_RELATIVE_BRAKE_MOMENT: return std::max(RAPTOR::wheel_brake, RAPTOR::wheel_brake_right);
     case ED_FM_ANTI_SKID_ENABLE: return true;
+    case ED_FM_FC3_GEAR_HANDLE_POS: return RAPTOR::gear_switch ? 1.0 : 0.0;
+    case ED_FM_FC3_FLAPS_HANDLE_POS: return RAPTOR::flaps_pos > 0.05 ? 1.0 : 0.0; // they move by themselves
+    case ED_FM_FC3_SPEED_BRAKE_HANDLE_POS: return RAPTOR::airbrake_switch ? 1.0 : 0.0;
     case ED_FM_FC3_STICK_PITCH: return limit(RAPTOR::pitch_input / 2, -1.0, 1.0);
     case ED_FM_FC3_STICK_ROLL: return limit(RAPTOR::roll_input, -1.0, 1.0);
     case ED_FM_FC3_RUDDER_PEDALS: return limit(-RAPTOR::yaw_input, -1.0, 1.0);
@@ -1586,54 +1588,22 @@ double ed_fm_get_param(unsigned index) {
     return 0;
 }
 
-void ed_fm_refueling_add_fuel(double fuel)
+void ed_fm_refueling_add_fuel(double fuel) // kg to add now; negative when defuelling
 {
-    if (fuel > 0) {
-        double dt = 0.006;
-        double fuel_to_add = std::min(fuel, 100.0 * dt);
+    double to_internal = std::min(fuel, std::max(0.0, RAPTOR::max_internal_fuel - RAPTOR::internal_fuel));
+    RAPTOR::internal_fuel = std::max(0.0, RAPTOR::internal_fuel + to_internal);
 
-        double internal_space = RAPTOR::max_internal_fuel - RAPTOR::internal_fuel;
-        double internal_added = std::min(fuel_to_add, internal_space);
-        if (internal_added > 0) {
-            RAPTOR::internal_fuel += internal_added * 10;
-            double fuel_fraction = std::min(1.0, std::max(0.0, RAPTOR::internal_fuel / RAPTOR::max_internal_fuel));
-            g_mass_changes.push({
-                -internal_added,
-                {-0.32 * (1.0 - fuel_fraction), 0.0, 0.0},
-                {0.0, 0.0, 0.0}
-                });
+    // Whatever doesn't fit goes into the external tanks, shared between the ones with room
+    double left_over = fuel - to_internal;
+    if (left_over > 0) {
+        auto has_room = [](const auto& entry) { return entry.second.fuel < entry.second.capacity; };
+        auto with_room = std::count_if(RAPTOR::external_tanks.begin(), RAPTOR::external_tanks.end(), has_room);
+        for (auto& entry : RAPTOR::external_tanks) {
+            if (has_room(entry)) entry.second.fuel = std::min(entry.second.capacity, entry.second.fuel + left_over / with_room);
         }
-
-        double remaining_fuel = fuel_to_add - internal_added;
-        if (remaining_fuel > 0 && !RAPTOR::external_fuel_stations.empty()) {
-            size_t num_refuelable_stations = 0;
-            for (const auto& [station, fuel_qty] : RAPTOR::external_fuel_stations) {
-                if ((station == 2 || station == 10) && fuel_qty > 0 && fuel_qty < 1850.0) {
-                    num_refuelable_stations++;
-                }
-            }
-            if (num_refuelable_stations > 0) {
-                double fuel_per_station = remaining_fuel / num_refuelable_stations;
-                for (auto& [station, fuel_qty] : RAPTOR::external_fuel_stations) {
-                    if ((station == 2 || station == 10) && fuel_qty > 0 && fuel_qty < 1850.0) {
-                        double space = 1850.0 - fuel_qty;
-                        double added = std::min(fuel_per_station, space);
-                        fuel_qty += added;
-                    }
-                }
-                RAPTOR::external_fuel = 0.0;
-                for (const auto& [station, fuel_qty] : RAPTOR::external_fuel_stations) {
-                    if (station == 2 || station == 10) {
-                        RAPTOR::external_fuel += fuel_qty;
-                    }
-                }
-            }
-        }
-
-        RAPTOR::total_fuel = RAPTOR::internal_fuel + RAPTOR::external_fuel;
     }
+    update_fuel_totals();
 }
-
 
 void ed_fm_unlimited_fuel(bool value) { RAPTOR::infinite_fuel = value; }
 void ed_fm_set_easy_flight(bool value) { RAPTOR::easy_flight = value; }
@@ -1663,11 +1633,9 @@ void ed_fm_on_damage(int Element, double element_integrity_factor) {
             RAPTOR::element_integrity[static_cast<size_t>(DamageElement::NacelleRight)] *
             RAPTOR::element_integrity[static_cast<size_t>(DamageElement::Engine2)];
 
-        if (RAPTOR::left_engine_integrity <= 0.2 &&
-            RAPTOR::right_engine_integrity <= 0.2 &&
-            RAPTOR::left_wing_integrity <= 0.2 ||
-            RAPTOR::right_wing_integrity <= 0.2 &&
-            RAPTOR::tail_integrity <= 0.2) {
+        const bool wing_lost = RAPTOR::left_wing_integrity <= 0.2 || RAPTOR::right_wing_integrity <= 0.2;
+        const bool engines_lost = RAPTOR::left_engine_integrity <= 0.2 && RAPTOR::right_engine_integrity <= 0.2;
+        if (wing_lost && (engines_lost || RAPTOR::tail_integrity <= 0.2)) {
             RAPTOR::is_destroyed = true;
         }
 
@@ -1676,6 +1644,11 @@ void ed_fm_on_damage(int Element, double element_integrity_factor) {
 
 void ed_fm_repair() {
     for (int i = 0; i < 111; i++) RAPTOR::element_integrity[i] = 1;
+    RAPTOR::left_wing_integrity = RAPTOR::right_wing_integrity = RAPTOR::tail_integrity = 1.0;
+    RAPTOR::left_elevon_integrity = RAPTOR::right_elevon_integrity = 1.0;
+    RAPTOR::left_engine_integrity = RAPTOR::right_engine_integrity = 1.0;
+    RAPTOR::is_destroyed = false;
+    RAPTOR::destruction_events_pushed = false;
     while (!g_damage_events.empty()) g_damage_events.pop();
 }
 
@@ -1705,6 +1678,7 @@ void ed_fm_cold_start() {
     RAPTOR::sim_initialised = false;
     RAPTOR::gear_switch = true;
     RAPTOR::gear_pos = 1;
+    RAPTOR::gear_handle_pos = 0;
     RAPTOR::airbrake_switch = false;
     RAPTOR::left_engine_switch = false;
     RAPTOR::right_engine_switch = false;
@@ -1731,6 +1705,7 @@ void ed_fm_hot_start() {
     reset_fm_state();
     RAPTOR::gear_switch = true;
     RAPTOR::gear_pos = 1;
+    RAPTOR::gear_handle_pos = 0;
     RAPTOR::flaps_pos = 0;
     RAPTOR::airbrake_switch = false;
     RAPTOR::left_engine_switch = RAPTOR::right_engine_switch = true;
@@ -1759,14 +1734,15 @@ void ed_fm_hot_start_in_air() {
     reset_fm_state();
     RAPTOR::gear_switch = false;
     RAPTOR::gear_pos = 0;
+    RAPTOR::gear_handle_pos = 1;
     RAPTOR::flaps_pos = 0;
     RAPTOR::airbrake_switch = false;
     RAPTOR::left_engine_switch = RAPTOR::right_engine_switch = true;
     RAPTOR::left_engine_state = RAPTOR::RUNNING;
     RAPTOR::right_engine_state = RAPTOR::RUNNING;
-    RAPTOR::left_throttle_input = RAPTOR::left_throttle_output = 0.70;
-    RAPTOR::right_throttle_input = RAPTOR::right_throttle_output = 0.70;
-    RAPTOR::left_engine_power_readout = RAPTOR::right_engine_power_readout = 0.70;
+    RAPTOR::left_throttle_input = RAPTOR::right_throttle_input = 0.70;
+    RAPTOR::left_throttle_output = RAPTOR::right_throttle_output = 0.971; // where an input of 0.70 settles
+    RAPTOR::left_engine_power_readout = RAPTOR::right_engine_power_readout = 0.971;
     RAPTOR::left_ab_timer = RAPTOR::right_ab_timer = 0.0;
     RAPTOR::left_engine_start_timer = RAPTOR::right_engine_start_timer = 0.0;
     RAPTOR::left_engine_phase = 0.0;
@@ -1784,6 +1760,7 @@ void ed_fm_hot_start_in_air() {
 }
 
 void ed_fm_release() {
+    reset_fuel_state();
     RAPTOR::fm_clock = 0;
     RAPTOR::sim_initialised = false;
     ed_fm_repair();
@@ -1888,11 +1865,15 @@ void CockpitManager::initialize() {
     param_handles_["N_GEAR_LIGHT"] = param_api_.getParamHandle("N_GEAR_LIGHT");
     param_handles_["R_GEAR_LIGHT"] = param_api_.getParamHandle("R_GEAR_LIGHT");
     param_handles_["L_GEAR_LIGHT"] = param_api_.getParamHandle("L_GEAR_LIGHT");
+    param_handles_["GEAR_HANDLE"] = param_api_.getParamHandle("GEAR_HANDLE");
     param_handles_["TAXI_SWITCH"] = param_api_.getParamHandle("TAXI_SWITCH");
     param_handles_["NAV_LIGHT_SWITCH"] = param_api_.getParamHandle("NAV_LIGHT_SWITCH");
     param_handles_["FORM_KNOB"] = param_api_.getParamHandle("FORM_KNOB");
     param_handles_["AAR_KNOB"] = param_api_.getParamHandle("AAR_KNOB");
     param_handles_["AAR_READY"] = param_api_.getParamHandle("AAR_READY");
+    param_handles_["EFM_FF_L"] = param_api_.getParamHandle("EFM_FF_L");
+    param_handles_["EFM_FF_R"] = param_api_.getParamHandle("EFM_FF_R");
+    param_handles_["EFM_EXT_FUEL"] = param_api_.getParamHandle("EFM_EXT_FUEL");
 
 
     draw_args_[709] = static_cast<float>(getParameter("TAXI_SWITCH", 0.0));
@@ -1912,6 +1893,14 @@ void CockpitManager::update(double dt) {
     updateAARLight(dt);
     updateFormationLights(dt);
     updateNavAntiCollisionLights(dt);
+    updateFuel();
+}
+
+// Fuel figures for the cockpit scripts: flow in kg/s, external tanks in kg
+void CockpitManager::updateFuel() {
+    param_api_.setParamNumber(param_handles_["EFM_FF_L"], RAPTOR::left_fuel_rate_kg_s);
+    param_api_.setParamNumber(param_handles_["EFM_FF_R"], RAPTOR::right_fuel_rate_kg_s);
+    param_api_.setParamNumber(param_handles_["EFM_EXT_FUEL"], RAPTOR::external_fuel);
 }
 
 void CockpitManager::updateDrawArgs(float* data, size_t size) {
@@ -1921,6 +1910,8 @@ void CockpitManager::updateDrawArgs(float* data, size_t size) {
         }
         };
 
+    // Gear handle. A gauge in mainpanel_init.lua sets it too, because the F-15C's avionics might overrule one or the other.
+    setArg(83, static_cast<float>(RAPTOR::gear_handle_pos));
     setArg(709, static_cast<float>(getParameter("TAXI_SWITCH", 0.0)));
     setArg(712, static_cast<float>(getParameter("AAR", 0.0)));
     setArg(713, static_cast<float>(getParameter("AAR_KNOB", 0.0)));
@@ -1979,6 +1970,7 @@ void CockpitManager::updateGearLights(double dt) {
     param_api_.setParamNumber(param_handles_["N_GEAR_LIGHT"], nose_gear_light);
     param_api_.setParamNumber(param_handles_["R_GEAR_LIGHT"], right_gear_light);
     param_api_.setParamNumber(param_handles_["L_GEAR_LIGHT"], left_gear_light);
+    param_api_.setParamNumber(param_handles_["GEAR_HANDLE"], RAPTOR::gear_handle_pos);
 }
 
 void CockpitManager::updateTaxiLandingLights(double dt) {

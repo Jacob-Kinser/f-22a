@@ -123,8 +123,8 @@ namespace RAPTOR {
     bool airbrake_switch = false, flaps_switch = false;
     double airbrake_pos = 0, flaps_pos = 0, slats_pos = 0;
     bool gear_switch = false;
-    double gear_pos = 0;
-    double wheel_brake = 0;
+    double gear_pos = 0, gear_handle_pos = 0; // gear: 1 is down. Its handle: 0 is down, as in the cockpit model
+    double wheel_brake = 0, wheel_brake_left = 0, wheel_brake_right = 0;
     double landing_brake_assist = 0;
 
     const double max_internal_fuel = 8200.0;
@@ -140,8 +140,10 @@ namespace RAPTOR {
     double right_fuel_rate = 0.0;
     double left_fuel_rate_kg_s;
     double right_fuel_rate_kg_s;
-    bool external_tanks_equipped = false;
-    std::map<int, double> external_fuel_stations;
+    struct ExternalTank { double fuel = 0, capacity = 0; };
+    std::map<int, ExternalTank> external_tanks; // by station
+    double fuel_mass_reported = 0;  // fuel mass DCS has been told about so far, kg
+    bool mass_state_known = false;  // DCS has given us a center of mass
 
     double atmosphere_density = 1.225, altitude_ASL = 0, altitude_AGL = 0, V_scalar = 0;
     double speed_of_sound = 320, mach = 0;
@@ -155,7 +157,7 @@ namespace RAPTOR {
     double left_engine_integrity = 1.0, right_engine_integrity = 1.0;
     double total_damage = 1 - (left_wing_integrity + right_wing_integrity + tail_integrity +
         left_engine_integrity + right_engine_integrity + left_elevon_integrity + right_elevon_integrity) / 7;
-    bool is_destroyed = false;
+    bool is_destroyed = false, destruction_events_pushed = false;
 
     bool invincible = true, infinite_fuel = false, easy_flight = false;
     double shake_amplitude = 0, fm_clock = 0;
@@ -386,6 +388,7 @@ private:
     void updateAARLight(double dt);
     void updateFormationLights(double dt);
     void updateNavAntiCollisionLights(double dt);
+    void updateFuel();
 
     double getParameter(const std::string& name, double fallback_value = 0.0);
 };
