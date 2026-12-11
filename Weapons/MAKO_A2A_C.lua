@@ -30,10 +30,10 @@ local MAKO_A2A_C =
 	model			= "Mako_A2A_C",
     wsTypeOfWeapon  = {4,4,7,WSTYPE_PLACEHOLDER},
 
-	warhead 	= enhanced_a2a_warhead(160, 160),
-	warhead_air = enhanced_a2a_warhead(160, 160),
+	warhead 	= enhanced_a2a_warhead(30, 160),
+	warhead_air = enhanced_a2a_warhead(30, 160),
 	proximity_fuze = {
-		radius		= 30.0,
+		radius		= 18.0,
 		arm_delay	= 1.6,
 	},	
 	
@@ -218,8 +218,8 @@ local MAKO_A2A_C =
 	sensor = {
 		delay						= 1.5,
 		op_time						= 340.0,
-		FOV							= math.rad(140),
-		max_w_LOS					= math.rad(140),
+		FOV							= math.rad(15),
+		max_w_LOS					= math.rad(30),
 		sens_near_dist				= 100,
 		sens_far_dist				= 40000,
 		ccm_k0						= 0.01,
