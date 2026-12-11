@@ -56,3 +56,8 @@ pages =
 	 BLANK,
 	},
 }
+
+-- Puts this display on a screen of its own when the monitor setup chosen in DCS's options defines a viewport
+-- called by this name (or the shared name most setups already have). Keep it last: it replaces "purposes" above.
+dofile(LockOn_Options.common_script_path.."ViewportHandling.lua")
+try_find_assigned_viewport("F22A_PMFD", "CENTER_MFCD")
