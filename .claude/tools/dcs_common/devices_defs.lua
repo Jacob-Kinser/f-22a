@@ -1,0 +1,1 @@
+-- Stand-in for DCS's Scripts/Aircrafts/_Common/Cockpit/devices_defs.lua. The displays only need it to exist.
