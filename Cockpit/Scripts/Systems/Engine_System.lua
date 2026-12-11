@@ -84,8 +84,7 @@ local B_axis_value  = -1
 local park_state    = 0 
 local gpu_cart		= 0
 local apu_played 	= false
-local BrakesON  	= false
-local BrakesOFF 	= true 
+local brakes_applied = true -- true so the first update releases them
 local L_throttle_pos = 1 --1=idle -1=full
 local R_throttle_pos = 1
 local L_cutoff		 = 0
@@ -244,16 +243,12 @@ end
 		R_axis_value = value
 	end
 	--Keybaord Brakes BOTH
-	if command == 10038 and (BrakesON == false or BrakesOFF == true) then
-		BrakesON = true
-		BrakesOFF = false
+	if command == 10038 then
 		L_axis_value = 1
 		R_axis_value = 1
 		--dispatch_action(nil, 10023, -0.30)--Brakes on
 		--print_message_to_user("Brakes ON")
-	elseif command == 10039 and (BrakesON == true or BrakesOFF == false) then
-		BrakesON = false
-		BrakesOFF = true
+	elseif command == 10039 then -- also what the left-only and right-only brake keys send when released
 		L_axis_value = -1
 		R_axis_value = -1
 		--dispatch_action(nil, 10023, 1)--Brakes off
@@ -496,13 +491,15 @@ function update()
 
 
 --Brakes
-	if B_axis_value > 0.1 or (L_axis_value > 0.1 or R_axis_value > 0.1) or park_state == 1 then   
+	local braking = B_axis_value > 0.1 or L_axis_value > 0.1 or R_axis_value > 0.1 or park_state == 1
+	if braking then
 		dispatch_action(nil,74)
 		--print_message_to_user("brake")
-	else
+	elseif brakes_applied then -- send the release once: sending it every update cancels DCS's own wheel brake key
 		dispatch_action(nil,75)
 		--print_message_to_user("no brakes")
 	end
+	brakes_applied = braking
 
 	-- if L_axis_value > 0.1 then  
 	-- 	dispatch_action(nil,74)

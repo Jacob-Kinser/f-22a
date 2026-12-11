@@ -130,16 +130,22 @@ N_GEAR.input						= {0,1}
 N_GEAR.output						= {0,1}
 
 R_GEAR							    = CreateGauge("parameter")
-R_GEAR.parameter_name				= "N_GEAR_LIGHT"
+R_GEAR.parameter_name				= "R_GEAR_LIGHT"
 R_GEAR.arg_number					= 725
 R_GEAR.input						= {0,1}
 R_GEAR.output						= {0,1}
 
 L_GEAR							    = CreateGauge("parameter")
-L_GEAR.parameter_name				= "N_GEAR_LIGHT"
+L_GEAR.parameter_name				= "L_GEAR_LIGHT"
 L_GEAR.arg_number					= 724
 L_GEAR.input						= {0,1}
 L_GEAR.output						= {0,1}
+
+GEAR_HANDLE							= CreateGauge("parameter")
+GEAR_HANDLE.parameter_name			= "GEAR_HANDLE"
+GEAR_HANDLE.arg_number				= 83
+GEAR_HANDLE.input					= {0,1}
+GEAR_HANDLE.output					= {0,1}
 
 CLIPBOARD1							= CreateGauge("parameter")
 CLIPBOARD1.parameter_name			= "CLIPBOARD_L"

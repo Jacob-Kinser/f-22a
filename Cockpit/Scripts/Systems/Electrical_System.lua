@@ -86,25 +86,30 @@ function post_initialize()
     dev:performClickableAction(FORM_LIGHT, form_knob, false)  
 end
 
+-- performClickableAction calls SetCommand again straight away, with the same command. So a control's own command must
+-- never call it for that same control, or the two call each other until Lua's stack overflows (it did, on every spawn).
+-- Cause and fix found by DarkWanderer: https://github.com/grinnellidesigns/f-22a/pull/38
+local function set_aar(state)
+    if state ~= aar_state then
+        aar_state = state
+        dispatch_action(nil, PlaneAirRefuel) -- a toggle, so it must be sent exactly once per change
+        parameters.AAR:set(aar_state)
+    end
+end
+
 ------------------------------------------------------------------FUNCTION-SETCOMMAND---------------------------------------------------------------------------------------------------
 function SetCommand(command, value)
     -- AAR Switch
-    if (command == AAR_SWITCH or command == 10015 or command == 10016) and aar_state == 0 then
-        aar_state = 1
-        dispatch_action(nil, PlaneAirRefuel)
+    if command == AAR_SWITCH then -- the switch has moved, and value is its new position
+        set_aar(value > 0 and 1 or 0)
+    elseif command == 10015 or command == 10016 then
+        set_aar(1 - aar_state)
         dev:performClickableAction(AAR_SWITCH, aar_state, false)
-        parameters.AAR:set(aar_state)
-    elseif (command == AAR_SWITCH or command == 10015 or command == 10016) and aar_state == 1 then
-        aar_state = 0
-        dispatch_action(nil, PlaneAirRefuel)
-        dev:performClickableAction(AAR_SWITCH, aar_state, false)
-        parameters.AAR:set(aar_state)
     end
 
     -- AAR Light Knob (continuous axis)
     if command == AAR_LIGHT then
         aar_knob = math.max(0, math.min(1, value))
-        dev:performClickableAction(AAR_LIGHT, aar_knob, false)
         parameters.AAR_KNOB:set(aar_knob)
     end
 
@@ -138,7 +143,6 @@ function SetCommand(command, value)
     -- Formation Light Knob (continuous axis)
     if command == FORM_LIGHT then
         form_knob = math.max(0, math.min(1, value))
-        dev:performClickableAction(FORM_LIGHT, form_knob, false)
         parameters.FORM_KNOB:set(form_knob)
     end
 end

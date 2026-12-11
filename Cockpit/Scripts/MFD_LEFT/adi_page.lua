@@ -512,7 +512,7 @@ FPM.isdraw				= true
 FPM.use_mipfilter		= true
 FPM.h_clip_relation		= h_clip_relations.COMPARE
 FPM.level				= 11
-FPM.element_params		= {"MFD_OPACITY","vv","LMFD_ADI_PAGE"}
+FPM.element_params		= {"MFD_OPACITY","VV","LMFD_ADI_PAGE"}
 FPM.formats				= {"%.0f"} --{"%.0f"}
 FPM.controllers			= {{"opacity_using_parameter",0},{"text_using_parameter",1,0},{"parameter_in_range",2,0.9,1.1}}
 vertices(FPM,2.5)

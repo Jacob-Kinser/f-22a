@@ -252,23 +252,21 @@ end
 	-- 	--print_message_to_user("COMMAND RELEASE")
 	-- end	
 	--Bay Doors Open Close
-	if command == 10026 and master_arm_state == 0 and pickle_pos < 1 then
+	-- 10026 is sent on both press and release, so go by the button's position. Going by the master arm instead meant
+	-- that arming or disarming with the button held got the two out of step: letting go of it could fire.
+	if command == 10026 and pickle_pos == 0 then -- pressed
 		pickle_pos = 1
-		--print_message_to_user("button moves in Doesnt fire")
-	elseif command == 10026 and master_arm_state == 0 and pickle_pos > 0  then
+		if master_arm_state == 1 then
+			weapon_release_state = 1
+			dispatch_action(nil,PickleON)
+		end
+	elseif command == 10026 then -- released
 		pickle_pos = 0
-		--print_message_to_user("button moves out Doesnt fire")
-	elseif command == 10026 and weapon_release_state == 0 and master_arm_state == 1 then
-		weapon_release_state = 1
-		pickle_pos = 1
-		dispatch_action(nil,PickleON)
-		--print_message_to_user("COMMAND DEPRESS")
-	elseif command == 10026 and weapon_release_state == 1 then
-		weapon_release_state = 0
-		pickle_pos = 0
-		dispatch_action(nil,PickleOFF)
-		--print_message_to_user("COMMAND RELEASE")
-	end	
+		if weapon_release_state == 1 then
+			weapon_release_state = 0
+			dispatch_action(nil,PickleOFF)
+		end
+	end
 	--ecm_state JAMMER
 	if command == ActiveJamming and ecm_state == 0 then
 		ecm_state = 1
@@ -383,7 +381,7 @@ function update()
 			set_aircraft_draw_argument_value(600, bay_door_pos)
 		end
 		--LEFT BAY ORIDE
-		if air_oride == 1 and parameters.BAY_STATION:get() == 1 and master_arm_state == 1 and left_door_pos <= 1 and parameters.MAIN_POWER:get() == 1 and sensor_data.getNoseLandingGearDown() then
+		if air_oride == 1 and parameters.BAY_STATION:get() == 1 and master_arm_state == 1 and left_door_pos <= 1 and parameters.MAIN_POWER:get() == 1 and sensor_data.getNoseLandingGearDown() == 0 then
 			left_door_pos = left_door_pos + 0.05
 			set_aircraft_draw_argument_value(601, left_door_pos)
 		elseif air_oride == 0 and parameters.MAIN_POWER:get() == 1 and left_door_pos >= 0 and sensor_data.getNoseLandingGearDown() == 0 and parameters.GROUND_POWER:get() == 0 then

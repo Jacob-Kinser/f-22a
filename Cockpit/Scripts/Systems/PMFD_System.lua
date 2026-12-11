@@ -91,7 +91,7 @@ local PlaneRadarChangeMode  = 285 --RWS/TWS
 local weight_on_wheels      = 1 -- 0 = air 1 = ground
 local radar_mode_state      = 0 -- 0-RWS 1-TWS
 local radar_state           = 0 -- 0-Off 1-On
-local scan_up               = 0
+local scan_moving           = false -- true while a scan zone button is held
 local garfield              = 0
 local tint                  = 0 -- 0 gold 0.5 black 1 clear
 local pmfd_current_page     = 0   -- 0 = menu 1 = radar 2 = map 3 = sys 4 = config 5 = sfm
@@ -330,12 +330,15 @@ function update()
 --Radar Scan Zone Logic    
     local osb_19 = get_cockpit_draw_argument_value(839)
     local osb_20 = get_cockpit_draw_argument_value(840)
-    if (osb_20 == 1 or SelectorUP == 1) and pmfd_current_page == 1 and parameters.WoW:get() == 0 and parameters.MAIN_POWER:get() == 1 then
+    if osb_20 == 1 and pmfd_current_page == 1 and parameters.WoW:get() == 0 and parameters.MAIN_POWER:get() == 1 then
         dispatch_action(nil,SelecterUp)
+        scan_moving = true
     elseif osb_19 == 1 and pmfd_current_page == 1 and parameters.WoW:get() == 0 and parameters.MAIN_POWER:get() == 1 then
         dispatch_action(nil,SelecterDown)
-    else
+        scan_moving = true
+    elseif scan_moving then -- stop once, on release: sending it every update cancels the Scan Zone keys too
         dispatch_action(nil,SelecterStop)
+        scan_moving = false
     end
 --END Scan Logic
 --PMFD PAGE UPDATE 0 = menu 1 = radar 2 = map 3 = sys 4 = config 5 = sfm

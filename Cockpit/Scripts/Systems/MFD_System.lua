@@ -148,6 +148,8 @@ local parameters = {
     L_EGT_COLOR               = get_param_handle("L_EGT_COLOR"),
     L_RPM_COLOR               = get_param_handle("L_RPM_COLOR"),
     L_OIL_COLOR               = get_param_handle("L_OIL_COLOR"),
+    EFM_FF_L                  = get_param_handle("EFM_FF_L"),
+    EFM_FF_R                  = get_param_handle("EFM_FF_R"),
     L_HYD_COLOR               = get_param_handle("L_HYD_COLOR"),
     L_FF_VALUE                = get_param_handle("L_FF_VALUE"),
     L_NOZZLE_POS              = get_param_handle("L_NOZZLE_POS"),
@@ -304,8 +306,8 @@ function post_initialize()
         --lmfd_current_page = 1
 		--dev:performClickableAction(right_UFD_swap, 1, false)
     elseif birth_place == "GROUND_HOT" or birth_place == "AIR_HOT" then
-        parameters.L_HYD_VALUE:set(3950)--engine page
-        parameters.R_HYD_VALUE:set(3950)--engine page
+        l_hyd_value = 3950--engine page (update() copies these to the parameters, so they are what has to start full)
+        r_hyd_value = 3950--engine page
         ground_oride_state = 0
         set_aircraft_draw_argument_value(600,0)
 		set_aircraft_draw_argument_value(601,0)
@@ -332,7 +334,7 @@ function SetCommand(command,value)
         --print_message_to_user("DOGFIGHT MFD OVERRIDE")
     end
 --RWR SPO MODE
-    if command == RMFD.R_OSB_15 and parameters.MAIN_POWER:get() == 1 and rmfd_current_page == 7 then --RWR PAGE ON
+    if (command == RMFD.R_OSB_15 or command == 10105) and parameters.MAIN_POWER:get() == 1 and rmfd_current_page == 7 then --RWR PAGE ON
         dispatch_action(nil,ChangeRWRMode)
         --print_message_to_user("CHANGE RWR/SPO MODE")
     end
@@ -827,8 +829,9 @@ function update()
 
     parameters.L_HYD_COLOR:set(0)
     parameters.R_HYD_COLOR:set(0)
-    parameters.R_FF_VALUE:set(sensor_data.getEngineRightFuelConsumption()*2.20462*3600)
-    parameters.L_FF_VALUE:set(sensor_data.getEngineLeftFuelConsumption()*2.20462*3600)
+    -- The fuel flow DCS passes on reads 0 for this jet, so the flight model sends its own (kg/s)
+    parameters.R_FF_VALUE:set(math.max(parameters.EFM_FF_R:get(), sensor_data.getEngineRightFuelConsumption())*2.20462*3600)
+    parameters.L_FF_VALUE:set(math.max(parameters.EFM_FF_L:get(), sensor_data.getEngineLeftFuelConsumption())*2.20462*3600)
     parameters.LMFD_PAGE:set(lmfd_current_page)
     parameters.RMFD_PAGE:set(rmfd_current_page)
     parameters.CMFD_PAGE:set(cmfd_current_page)

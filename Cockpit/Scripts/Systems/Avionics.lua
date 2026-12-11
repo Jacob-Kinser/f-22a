@@ -65,6 +65,7 @@ local parameters =
 	FUEL                 = get_param_handle("FUEL"),
 	FUELT                = get_param_handle("FUELT"),
 	FUELTANK             = get_param_handle("FUELTANK"),
+	EFM_EXT_FUEL         = get_param_handle("EFM_EXT_FUEL"), -- kg, set by the flight model
 	FLOOD_LIGHT 		 = get_param_handle("FLOOD_LIGHT"),
 	PANEL_LIGHT 		 = get_param_handle("PANEL_LIGHT"),	
 	CANOPY_LIGHT 		 = get_param_handle("CANOPY_LIGHT"),	
@@ -159,7 +160,6 @@ function SetCommand(command,value)
 	--Eject handle
 	if command == eject_handle then
 		dispatch_action(nil,83)
-		print_message_to_user("EJECT!!!")
 	end
 	-- Day/Night switch
 	if (command == day_night_switch or command == 10017 or command == 10018) and day_night == 0 then
@@ -184,21 +184,19 @@ end
 function update()
 	--print_message_to_user(parameters.FLAPS_DOWN:get())
 
-	--Fix for flaps down light
+	--Fix for flap lights: the F-15C avionics can't see this jet's flaps, so go by the model
+	--(roll moves the two sides in opposite directions, so it cancels out of the sum)
 	local flapPosL = get_aircraft_draw_argument_value(10)
 	local flapPosR = get_aircraft_draw_argument_value(9)
+	local flapsMoving = (flapPosL + flapPosR) > 0.1 and (flapPosL + flapPosR) <= 1.98
 	if ((flapPosL + flapPosR) > 1.98) then
 		parameters.FLAPS_DOWN:set(1)	
 	else
 		parameters.FLAPS_DOWN:set(0)	
 	end
 
-	-- Fuel state
-	if parameters.FUELT:get() <= 0 then
-		parameters.FUELTANK:set(0)
-	else
-		parameters.FUELTANK:set(sensor_data.getTotalFuelWeight() * 2.20462 - 18078) -- Working, don't chage: 0.36622 
-	end
+	-- Fuel state: what the flight model says is in the tanks. Anything over a full internal load must be in them too.
+	parameters.FUELTANK:set(math.max(0, parameters.EFM_EXT_FUEL:get() * 2.20462, sensor_data.getTotalFuelWeight() * 2.20462 - 18078))
 	
 	local MFD_KNOB          = get_cockpit_draw_argument_value(704)
 	local UFD_KNOB          = get_cockpit_draw_argument_value(705)
@@ -209,8 +207,7 @@ function update()
 	local FLARE_ARG         = get_cockpit_draw_argument_value(255)
 	local SPD_BRK_ARG       = get_cockpit_draw_argument_value(200)
 	local BINGO_ARG         = get_cockpit_draw_argument_value(225)
-	local FLAPS_MOVE_ARG    = get_cockpit_draw_argument_value(42)
-	local FLAPS_DOWN_ARG    = get_cockpit_draw_argument_value(43)
+	local SPD_BRK_POS       = get_aircraft_draw_argument_value(21)
 	local AAR_ARG           = get_cockpit_draw_argument_value(0)
 	local L_FIRE_ARG        = get_cockpit_draw_argument_value(126)
 	local R_FIRE_ARG        = get_cockpit_draw_argument_value(256)
@@ -255,10 +252,9 @@ function update()
 	parameters.CANOPY_LIGHT :set(CANOPY_ARG)
 	parameters.CHAFF_LIGHT  :set(CHAFF_ARG)
 	parameters.FLARE_LIGHT  :set(FLARE_ARG)
-	parameters.SPD_BRK_LIGHT:set(SPD_BRK_ARG)	
+	parameters.SPD_BRK_LIGHT:set(math.max(SPD_BRK_ARG, SPD_BRK_POS > 0.05 and 1 or 0))
 	parameters.BINGO_LIGHT  :set(BINGO_ARG)	
-	-- parameters.FLAPS_DOWN   :set(FLAPS_DOWN_ARG)	
-	parameters.FLAPS_MOVE   :set(FLAPS_MOVE_ARG)	
+	parameters.FLAPS_MOVE   :set(flapsMoving and 1 or 0)
 	parameters.AAR_LIGHT    :set(AAR_ARG)	
 	parameters.L_FIRE_LIGHT :set(L_FIRE_ARG)	
 	parameters.R_FIRE_LIGHT :set(R_FIRE_ARG)	
@@ -301,15 +297,15 @@ function update()
 	elseif (parameters.MAIN_POWER:get() == 1 or parameters.APU_RPM_STATE:get() >= 2) and parameters.BATTERY_POWER:get() == 1 and day_night == 1 and R_UFD_ADI == 1 then
 		parameters.L_WAR_OPACITY:set(1)--WARNING PANEL LEFT ON	
 		parameters.R_WAR_OPACITY:set(0)
-		parameters.UFD_OPACITY:set(UFD_KNOB - 0.9)
-		parameters.MFD_OPACITY:set(MFD_KNOB - 0.9)
+		parameters.UFD_OPACITY:set(UFD_KNOB * 0.1) -- a tenth, not minus 0.9: that goes negative as soon as the knob is turned down
+		parameters.MFD_OPACITY:set(MFD_KNOB * 0.1)
 		parameters.FLOOD_LIGHT:set(FLOOD_KNOB)
 		parameters.PANEL_LIGHT:set(CONSOLE_KNOB)
 	elseif (parameters.MAIN_POWER:get() == 1 or parameters.APU_RPM_STATE:get() >= 2) and parameters.BATTERY_POWER:get() == 1 and day_night == 1 and R_UFD_ADI == 0 then
 		parameters.L_WAR_OPACITY:set(0)
 		parameters.R_WAR_OPACITY:set(1)--WARNING PANEL RIGHT ON
-		parameters.UFD_OPACITY:set(UFD_KNOB - 0.9)
-		parameters.MFD_OPACITY:set(MFD_KNOB - 0.9)
+		parameters.UFD_OPACITY:set(UFD_KNOB * 0.1) -- a tenth, not minus 0.9: that goes negative as soon as the knob is turned down
+		parameters.MFD_OPACITY:set(MFD_KNOB * 0.1)
 		parameters.FLOOD_LIGHT:set(FLOOD_KNOB)
 		parameters.PANEL_LIGHT:set(CONSOLE_KNOB)	
 	elseif parameters.MAIN_POWER:get() == 0 or parameters.APU_RPM_STATE:get() <= 1.9 then

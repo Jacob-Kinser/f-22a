@@ -137,6 +137,7 @@ local ICP_OTHR         = 10053
 dev:listen_command(ICP_COM1)
 dev:listen_command(ICP_COM2)
 dev:listen_command(ICP_NAV)
+dev:listen_command(ICP_STPT)
 dev:listen_command(ICP_ALT)
 dev:listen_command(ICP_HUD)
 dev:listen_command(ICP_AP)
